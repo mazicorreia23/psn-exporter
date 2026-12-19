@@ -19,3 +19,7 @@ exports/
 # Local tests
 tests/
 pytest.ini
+
+# Build output
+build/
+dist/

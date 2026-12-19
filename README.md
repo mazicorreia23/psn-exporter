@@ -20,7 +20,18 @@ Play time  [██████████████████████�
 ✔ File saved to: exports/Some_User.json
 ```
 
-## 🚀 Installation
+## ⬇️ Download (Windows, no installation)
+
+1. Download **`psn-exporter-windows.zip`** from the [latest release](https://github.com/mazicorreia23/psn-exporter/releases/latest) and unzip it.
+2. Double-click **`psn-exporter.exe`**.
+3. Paste your [NPSSO token](#-getting-the-npsso-token) and type the Online ID of the account to export.
+
+The JSON file is saved in an `exports` folder next to the `.exe`.
+
+> [!NOTE]
+> The `.exe` is not signed, so Windows may show "Windows protected your PC". Click **More info** and then **Run anyway**.
+
+## 🚀 Running from source
 
 You need Python 3.10 or later. Download or clone this repository, open a terminal in its folder and run:
 
@@ -66,6 +77,8 @@ On macOS / Linux, use `.venv/bin/python` instead of `.venv\Scripts\python.exe`.
 ```
 
 Files are saved as `exports/<online_id>.json` by default. Exporting the same account again replaces its file.
+
+To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
 
 ## 📄 Output
 

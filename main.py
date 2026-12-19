@@ -33,8 +33,12 @@ except ModuleNotFoundError as e:
     )
 
 # Exports go here by default, whatever folder the program is started from.
-EXPORTS_DIR = Path(__file__).resolve().parent / "exports"
-ENV_FILE = Path(__file__).resolve().parent / ".env"
+# True inside the .exe built with PyInstaller.
+FROZEN = getattr(sys, "frozen", False)
+# The exports folder and .env live next to the .exe, or next to main.py.
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+EXPORTS_DIR = APP_DIR / "exports"
+ENV_FILE = APP_DIR / ".env"
 TOKEN_VARIABLE = "NPSSO_TOKEN"
 MAX_TOKEN_ATTEMPTS = 3
 
@@ -195,5 +199,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def _wait_before_closing() -> None:
+    """The .exe usually runs in its own window: keep it open so the result can be read."""
+    try:
+        input("\nPress Enter to close...")
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    if FROZEN:
+        _wait_before_closing()
+    sys.exit(code)
