@@ -1,0 +1,122 @@
+# 🎮 psn-exporter
+
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+
+Export the trophies and play time of a PlayStation Network account to a clean JSON file. All you need is its Online ID.
+
+- 🏆 **Trophies and hours together:** matches each game's trophies with its play time
+- 🔎 **Any visible account:** yours, or anyone whose privacy settings allow it
+- 🔑 **Token check:** confirms that PlayStation accepts your token before starting
+- 📊 **Progress bars:** shows how many games have been collected
+
+```text
+✔ Token received (64 characters). Checking it with PlayStation...
+✔ Token accepted.
+Online ID of the account to look up: Some_User
+Collecting data for 'Some_User'...
+Trophies   [██████████████████████████████] 100%  120/120
+Play time  [██████████████████████████████] 100%  95/95
+✔ 131 games · 1520.4 h · 2310 trophies · 14 platinums
+✔ File saved to: exports/Some_User.json
+```
+
+## 🚀 Installation
+
+You need Python 3.10 or later. Download or clone this repository, open a terminal in its folder and run:
+
+**Windows (PowerShell)**
+
+```powershell
+py -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+**macOS / Linux**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+## 🔑 Getting the NPSSO token
+
+1. Sign in at <https://www.playstation.com> with your PSN account.
+2. In the same browser, open <https://ca.account.sony.com/api/v1/ssocookie>.
+3. You will see something like `{"npsso":"abc123..."}`. Copy only the value (64 characters, without quotes).
+
+The token is only used to sign in. The account that gets exported is the one whose Online ID you enter.
+
+The program asks for the token on every run and never saves it. To avoid pasting it each time, copy `.env.example` to `.env` and fill it in:
+
+```ini
+NPSSO_TOKEN=your_token_here
+```
+
+> [!WARNING]
+> The NPSSO token gives access to your account. Never share it. `.env` stores it as plain text and is ignored by Git.
+
+## ▶️ Usage
+
+On macOS / Linux, use `.venv/bin/python` instead of `.venv\Scripts\python.exe`.
+
+```powershell
+.venv\Scripts\python.exe main.py                            # asks for the Online ID
+.venv\Scripts\python.exe main.py Some_User                  # exports that account
+.venv\Scripts\python.exe main.py Some_User -o my_file.json  # chooses the file
+```
+
+Files are saved as `exports/<online_id>.json` by default. Exporting the same account again replaces its file.
+
+## 📄 Output
+
+```json
+{
+  "psn_id": "Some_User",
+  "generated_at": "2026-01-01T12:00:00Z",
+  "summary": {
+    "total_games": 1,
+    "total_hours_played": 42.5,
+    "total_trophies_earned": 30,
+    "total_platinums": 0
+  },
+  "games": [
+    {
+      "name": "Example Game",
+      "platforms": ["PS5"],
+      "hours_played": 42.5,
+      "times_played": 18,
+      "last_played": "2025-12-30T21:15:00Z",
+      "trophies_earned": 30,
+      "trophies_total": 45,
+      "trophy_progress_pct": 58,
+      "has_platinum": false,
+      "trophy_breakdown": { "bronze": 24, "silver": 5, "gold": 1, "platinum": 0 }
+    }
+  ]
+}
+```
+
+- Games are sorted by hours played. `trophy_breakdown` counts the trophies **earned**.
+- PlayStation only records play time for PS4 and PS5, so PS3 and PS Vita games have `hours_played: null`.
+- Betas, demos and apps without trophies have most trophy fields set to `null`.
+- Trophies and play time are matched by game name and platform, so an occasional game may appear twice.
+
+<details>
+<summary>Exit codes</summary>
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Generic error |
+| 2 | Invalid command, Online ID format or token (including expired tokens) |
+| 3 | Online ID does not exist |
+| 4 | Private profile |
+| 5 | Too many requests (rate limit) |
+| 6 | No Internet connection |
+| 130 | Cancelled by the user |
+
+</details>
+
+## 🙏 Credits
+
+Built with [PSNAWP](https://github.com/isFakeAccount/psnawp) and [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz). This is an unofficial project, not affiliated with Sony Interactive Entertainment.

@@ -1,0 +1,211 @@
+"""Access to the PlayStation API through PSNAWP.
+
+The NPSSO token is only passed to PSNAWP in memory. Library exceptions are
+always replaced by our own, with fixed messages (`raise ... from None`), so
+that no request details ever reach the terminal.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+import requests
+from psnawp_api import PSNAWP
+from psnawp_api.core.psnawp_exceptions import (
+    PSNAWPAuthenticationError,
+    PSNAWPError,
+    PSNAWPForbiddenError,
+    PSNAWPInvalidTokenError,
+    PSNAWPNotFoundError,
+    PSNAWPTooManyRequestsError,
+    PSNAWPUnauthorizedError,
+)
+
+from matcher import PlaytimeEntry, TrophyEntry
+from progress import ProgressBar
+
+NPSSO_LENGTH = 64
+_NPSSO_FORMAT = re.compile(r"[A-Za-z0-9]{64}")
+_ONLINE_ID_FORMAT = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,15}")
+
+_TROPHY_PLATFORMS = {"PS3": "PS3", "PSVITA": "PS Vita", "PS4": "PS4", "PS5": "PS5", "PSPC": "PC"}
+_PLAYTIME_PLATFORMS = {"ps4_game": "PS4", "ps5_native_game": "PS5"}
+
+
+# --- Exceptions ---------------------------------------------------------------
+
+class PSNError(Exception):
+    """Error with a message ready to be shown to the user."""
+
+    exit_code = 1
+
+
+class InvalidTokenError(PSNError):
+    exit_code = 2
+
+
+class UserNotFoundError(PSNError):
+    exit_code = 3
+
+
+class PrivateProfileError(PSNError):
+    exit_code = 4
+
+
+class RateLimitError(PSNError):
+    exit_code = 5
+
+
+class NetworkError(PSNError):
+    exit_code = 6
+
+
+MSG_TOKEN = (
+    "The NPSSO token is invalid or has expired. Sign in at playstation.com and "
+    "get a new token (see the README)."
+)
+MSG_RATE_LIMIT = (
+    "PlayStation refused the requests because there were too many (rate limit). "
+    "Wait a few minutes and try again."
+)
+MSG_NETWORK = "Could not reach the PlayStation servers. Check your Internet connection."
+
+
+@contextmanager
+def _translate_errors(action: str) -> Iterator[None]:
+    """Turn library errors into our own. "Forbidden"/"not found" are left to the caller."""
+    try:
+        yield
+    except (PSNAWPForbiddenError, PSNAWPNotFoundError):
+        raise
+    except (PSNAWPAuthenticationError, PSNAWPInvalidTokenError, PSNAWPUnauthorizedError):
+        raise InvalidTokenError(MSG_TOKEN) from None
+    except PSNAWPTooManyRequestsError:
+        raise RateLimitError(MSG_RATE_LIMIT) from None
+    except requests.RequestException:
+        raise NetworkError(MSG_NETWORK) from None
+    except PSNAWPError:
+        raise PSNError(f"The PlayStation API returned an error while {action}.") from None
+
+
+# --- Validation ---------------------------------------------------------------
+
+def is_valid_npsso_format(token: str) -> bool:
+    """The NPSSO has 64 alphanumeric characters."""
+    return bool(_NPSSO_FORMAT.fullmatch(token or ""))
+
+
+def is_valid_online_id_format(online_id: str) -> bool:
+    """Online ID: 3 to 16 characters, starts with a letter; letters, digits, '-' and '_'."""
+    return bool(_ONLINE_ID_FORMAT.fullmatch(online_id or ""))
+
+
+# --- Client -------------------------------------------------------------------
+
+class PSNClient:
+    def __init__(self, npsso: str) -> None:
+        # PSNAWP only authenticates on the first request: see verify_token().
+        self._psnawp = PSNAWP(npsso)
+
+    def verify_token(self) -> None:
+        """Make a small request to confirm that PlayStation accepts the token."""
+        try:
+            with _translate_errors("checking the token"):
+                _ = self._psnawp.me().account_id
+        except (PSNAWPForbiddenError, PSNAWPNotFoundError):
+            raise PSNError("The PlayStation API returned an error while checking the token.") from None
+
+    def get_user(self, online_id: str):
+        try:
+            with _translate_errors("looking up the user"):
+                return self._psnawp.user(online_id=online_id)
+        except PSNAWPNotFoundError:
+            raise UserNotFoundError(f"There is no PSN account with the Online ID '{online_id}'.") from None
+        except PSNAWPForbiddenError:
+            raise PSNError("PlayStation denied access to this user.") from None
+
+    def collect(self, online_id: str) -> tuple[list[TrophyEntry], list[PlaytimeEntry], list[str]]:
+        """Return (trophies, play times, warnings)."""
+        user = self.get_user(online_id)
+        warnings: list[str] = []
+
+        trophies = self._fetch("Trophies", user.trophy_titles, _convert_trophies, warnings)
+        if trophies is None:
+            warnings.append("This profile's trophy list is private.")
+
+        playtimes = self._fetch("Play time", user.title_stats, _convert_playtime, warnings)
+        if playtimes is None:
+            warnings.append("This profile's game history (play time) is private.")
+
+        if trophies is None and playtimes is None:
+            raise PrivateProfileError(
+                f"The profile of '{online_id}' is private: neither the trophies nor the game history "
+                "are visible. The account owner has to change the privacy settings."
+            )
+        return trophies or [], playtimes or [], warnings
+
+    @staticmethod
+    def _fetch(label: str, get_items: Callable, convert: Callable, warnings: list[str]) -> list | None:
+        """Fetch every item, showing progress. Return None if the data is private.
+
+        An item with unexpected data is skipped (with a warning) instead of
+        losing the whole export.
+        """
+        results = []
+        skipped = 0
+        try:
+            with _translate_errors("collecting the data"), ProgressBar(label) as bar:
+                items = get_items()
+                for done, item in enumerate(items, start=1):
+                    try:
+                        results.append(convert(item))
+                    except (AttributeError, TypeError, ValueError):
+                        skipped += 1
+                    bar.update(done, len(items))
+        except PSNAWPForbiddenError:
+            return None
+        except PSNAWPNotFoundError:
+            raise PSNError("The PlayStation API returned an error while collecting the data.") from None
+        if skipped:
+            warnings.append(f"{label}: {skipped} item(s) skipped because PSN returned unexpected data.")
+        return results
+
+
+# --- Conversion of PSNAWP objects ---------------------------------------------
+
+def _enum_value(value) -> str:
+    return str(getattr(value, "value", value))
+
+
+def _trophy_set_to_dict(trophy_set) -> dict[str, int]:
+    return {k: int(getattr(trophy_set, k, 0) or 0) for k in ("bronze", "silver", "gold", "platinum")}
+
+
+def _convert_trophies(t) -> TrophyEntry:
+    platforms = [
+        _TROPHY_PLATFORMS.get(_enum_value(p), _enum_value(p))
+        for p in (t.title_platform or [])
+        if _enum_value(p) != "UNKNOWN"
+    ]
+    return TrophyEntry(
+        name=t.title_name or "",
+        platforms=platforms,
+        np_communication_id=t.np_communication_id,
+        progress=t.progress,
+        earned=_trophy_set_to_dict(t.earned_trophies),
+        defined=_trophy_set_to_dict(t.defined_trophies),
+    )
+
+
+def _convert_playtime(s) -> PlaytimeEntry:
+    category = _enum_value(s.category) if s.category is not None else None
+    return PlaytimeEntry(
+        name=s.name or "",
+        platform=_PLAYTIME_PLATFORMS.get(category),
+        title_id=s.title_id,
+        duration=s.play_duration,
+        times_played=s.play_count,
+        last_played=s.last_played_date_time,
+    )

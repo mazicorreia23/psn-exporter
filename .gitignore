@@ -1,0 +1,21 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Exported files (contain account data)
+exports/
+*.json
+*.json.tmp
+
+# Never store secrets
+.env
+*.env
+
+# Local tests
+tests/
+pytest.ini
