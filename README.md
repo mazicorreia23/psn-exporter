@@ -2,13 +2,16 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 
-Export the trophies and play time of a PlayStation Network account to a clean JSON file and a page you can browse. All you need is its Online ID.
+See the trophies and play time of a PlayStation Network account in one window, and export them to an HTML report and a clean JSON file. All you need is its Online ID.
 
 - 🏆 **Trophies and hours together:** matches each game's trophies with its play time
 - 🖼️ **Your collection in the browser:** a page with covers, search, filters and sorting
 - 🔎 **Any visible account:** yours, or anyone whose privacy settings allow it
 - 🔑 **Token check:** confirms that PlayStation accepts your token before starting
-- 📊 **Progress bars:** shows how many games have been collected
+- 🪟 **A single window:** enter the data, follow the progress, see the report and export it
+- 📊 **Progress:** shows the current step and how much is left, and can be cancelled at any time
+
+It also works in the terminal:
 
 ```text
 ✔ Token received (64 characters). Checking it with PlayStation...
@@ -27,12 +30,14 @@ Matching   [██████████████████████�
 
 1. Download **`psn-exporter-windows.zip`** from the [latest release](https://github.com/mazicorreia23/psn-exporter/releases/latest) and unzip it.
 2. Double-click **`psn-exporter.exe`**.
-3. Paste your [NPSSO token](#-getting-the-npsso-token) and type the Online ID of the account to export.
+3. In the window, type the Online ID of the account to look up and paste your [NPSSO token](#-getting-the-npsso-token).
 
-The files are saved in an `exports` folder next to the `.exe`. Double-click the `.html` one to see the games.
+The report opens in the same window. The files are also saved in an `exports` folder next to the `.exe`, and **Export report** saves a copy wherever you want.
 
 > [!NOTE]
 > The `.exe` is not signed, so Windows may show "Windows protected your PC". Click **More info** and then **Run anyway**.
+>
+> The window uses [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), which comes with Windows 11 and most Windows 10 computers. If it is missing, the program tells you.
 
 ## 🚀 Running from source
 
@@ -74,12 +79,14 @@ NPSSO_TOKEN=your_token_here
 On macOS / Linux, use `.venv/bin/python` instead of `.venv\Scripts\python.exe`.
 
 ```powershell
-.venv\Scripts\python.exe main.py                            # asks for the Online ID
-.venv\Scripts\python.exe main.py Some_User                  # exports that account
+.venv\Scripts\python.exe main.py                            # opens the window
+.venv\Scripts\python.exe main.py Some_User                  # exports that account in the terminal
 .venv\Scripts\python.exe main.py Some_User -o my_file.json  # chooses the file
 ```
 
 Files are saved as `exports/<online_id>.json` and `exports/<online_id>.html` by default. With `-o my_file.json`, the page is saved next to it as `my_file.html`. Exporting the same account again replaces its files.
+
+On Linux, the window also needs a browser engine: `python -m pip install "pywebview[qt]"`.
 
 To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
 
@@ -122,7 +129,7 @@ To run the tests (no PSN account needed): `python -m pip install pytest` and the
 - Betas, demos and apps without trophies have most trophy fields set to `null`.
 - Trophies and play time are matched by the IDs that PlayStation gives to each game. The game name is only used when there is no ID match, so an occasional game may still appear twice.
 - Collections with several trophy lists have a single play time, so they may appear as an extra entry with the hours.
-- Matching takes about 3 seconds for every 5 games, because of the request limit.
+- Matching makes one request for every 5 games, up to 4 at the same time. The program sends at most 300 requests every 15 minutes, counting earlier runs, and waits when it reaches that limit. If PlayStation still refuses one, it pauses for a minute and goes on at one request every 3 seconds.
 
 <details>
 <summary>Exit codes</summary>

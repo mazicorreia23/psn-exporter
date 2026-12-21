@@ -7,9 +7,13 @@ that no request details ever reach the terminal.
 
 from __future__ import annotations
 
+import logging
 import re
+import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
+from functools import partial
 
 import requests
 from psnawp_api import PSNAWP
@@ -25,11 +29,18 @@ from psnawp_api.core.psnawp_exceptions import (
 )
 
 from matcher import PlaytimeEntry, TrophyEntry
+from pacing import Pacer
 from progress import ProgressBar
 
+# PSNAWP writes request headers, with the token, to its debug log.
+logging.getLogger("psnawp").disabled = True
+
 NPSSO_LENGTH = 64
+REQUEST_TIMEOUT = 30  # seconds; without it, a stalled connection would wait forever
 # PSN rejects requests for the trophy lists of more than 5 titles.
 TITLES_PER_REQUEST = 5
+# Requests in flight at the same time while matching. `Pacer` limits how often they start.
+MATCHING_WORKERS = 4
 _NPSSO_FORMAT = re.compile(r"[A-Za-z0-9]{64}")
 _ONLINE_ID_FORMAT = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,15}")
 
@@ -76,6 +87,17 @@ MSG_RATE_LIMIT = (
 MSG_NETWORK = "Could not reach the PlayStation servers. Check your Internet connection."
 
 
+class Notice(str):
+    """A warning ready to be shown, with a code for interfaces that translate it."""
+
+    code: str
+
+    def __new__(cls, code: str, text: str) -> Notice:
+        notice = super().__new__(cls, text)
+        notice.code = code
+        return notice
+
+
 @contextmanager
 def _translate_errors(action: str) -> Iterator[None]:
     """Turn library errors into our own. "Forbidden"/"not found" are left to the caller."""
@@ -108,9 +130,42 @@ def is_valid_online_id_format(online_id: str) -> bool:
 # --- Client -------------------------------------------------------------------
 
 class PSNClient:
-    def __init__(self, npsso: str) -> None:
+    # Called with a label; returns a context manager with `update(done, total)`.
+    _progress: Callable = ProgressBar
+
+    def __init__(self, npsso: str, progress: Callable = ProgressBar, pacer: Pacer | None = None) -> None:
         # PSNAWP only authenticates on the first request: see verify_token().
         self._psnawp = PSNAWP(npsso)
+        self._progress = progress
+        self._pacer = pacer or Pacer()
+
+        authenticator = self._psnawp.authenticator
+        builder = authenticator.request_builder
+        builder.session.request = partial(builder.session.request, timeout=REQUEST_TIMEOUT)
+        builder.limiter.close()
+        builder.limiter = self._pacer
+
+        # Only one thread may renew the access token; the others wait and use the new one.
+        refresh, lock = authenticator.fetch_access_token_from_refresh, threading.Lock()
+
+        def refresh_once() -> None:
+            with lock:
+                refresh()
+
+        authenticator.fetch_access_token_from_refresh = refresh_once
+
+    def cancel(self) -> None:
+        """Stop sending requests; can be called from another thread."""
+        self._pacer.cancel()
+
+    def seconds_waiting(self) -> int:
+        """How long until the next request, when the request limit is holding it back."""
+        return self._pacer.seconds_waiting()
+
+    def close(self) -> None:
+        """Release the connections; for programs that keep running after an export."""
+        self._psnawp.authenticator.request_builder.session.close()
+        self._pacer.close()
 
     def verify_token(self) -> None:
         """Make a small request to confirm that PlayStation accepts the token."""
@@ -129,18 +184,18 @@ class PSNClient:
         except PSNAWPForbiddenError:
             raise PSNError("PlayStation denied access to this user.") from None
 
-    def collect(self, online_id: str) -> tuple[list[TrophyEntry], list[PlaytimeEntry], list[str]]:
+    def collect(self, online_id: str) -> tuple[list[TrophyEntry], list[PlaytimeEntry], list[Notice]]:
         """Return (trophies, play times, warnings)."""
         user = self.get_user(online_id)
-        warnings: list[str] = []
+        warnings: list[Notice] = []
 
-        trophies = self._fetch("Trophies", user.trophy_titles, _convert_trophies, warnings)
+        trophies = self._fetch("Trophies", user.trophy_titles, _convert_trophies, warnings, self._progress)
         if trophies is None:
-            warnings.append("This profile's trophy list is private.")
+            warnings.append(Notice("trophies_private", "This profile's trophy list is private."))
 
-        playtimes = self._fetch("Play time", user.title_stats, _convert_playtime, warnings)
+        playtimes = self._fetch("Play time", user.title_stats, _convert_playtime, warnings, self._progress)
         if playtimes is None:
-            warnings.append("This profile's game history (play time) is private.")
+            warnings.append(Notice("hours_private", "This profile's game history (play time) is private."))
 
         if trophies is None and playtimes is None:
             raise PrivateProfileError(
@@ -148,29 +203,83 @@ class PSNClient:
                 "are visible. The account owner has to change the privacy settings."
             )
         if trophies and playtimes:
-            self._link_trophies(user, playtimes, warnings)
+            try:
+                self._link_trophies(user, playtimes, warnings, self._progress, self._pacer.back_off)
+            except BaseException:  # e.g. Ctrl+C: the other threads must stop too
+                self.cancel()
+                raise
         return trophies or [], playtimes or [], warnings
 
     @classmethod
-    def _link_trophies(cls, user, playtimes: list[PlaytimeEntry], warnings: list[str]) -> None:
+    def _link_trophies(
+        cls,
+        user,
+        playtimes: list[PlaytimeEntry],
+        warnings: list[Notice],
+        progress: Callable = ProgressBar,
+        back_off: Callable[[], None] | None = None,
+    ) -> None:
         """Fill in `np_communication_ids`, asking PSN for the trophy list of each title ID.
+
+        The time goes into waiting for PSN, so several requests are made at once.
+        If PSN says there were too many, `back_off` is called and the ones left
+        are made one by one.
 
         This only improves the matching: if it fails, the titles left are matched
         by name instead of losing the whole export.
         """
         title_ids = list(dict.fromkeys(s.title_id for s in playtimes if s.title_id))
+        batches = [title_ids[i:i + TITLES_PER_REQUEST] for i in range(0, len(title_ids), TITLES_PER_REQUEST)]
         links: dict[str, tuple[str, ...]] = {}
+        done: set[int] = set()  # indexes of the batches already answered
+
+        def fetch(workers: int) -> None:
+            """Fetch the batches left. On an error, let the requests in flight finish and raise it."""
+            error: Exception | None = None
+            stop = threading.Event()
+
+            def ask(batch: list[str]) -> dict[str, tuple[str, ...]] | None:
+                return None if stop.is_set() else cls._fetch_links(user, batch)
+
+            pool = ThreadPoolExecutor(workers, thread_name_prefix="matching")
+            try:
+                futures = {
+                    pool.submit(ask, batch): i
+                    for i, batch in enumerate(batches) if i not in done
+                }
+                for future in as_completed(futures):
+                    try:
+                        answer = future.result()
+                    except Exception as e:  # noqa: BLE001 — raised again below
+                        error = error or e
+                        stop.set()
+                        continue
+                    if answer is None:
+                        continue
+                    links.update(answer)
+                    done.add(futures[future])
+                    bar.update(sum(len(batches[i]) for i in done), len(title_ids))
+            finally:
+                stop.set()
+                pool.shutdown(wait=False, cancel_futures=True)
+            if error:
+                raise error
+
         try:
-            with _translate_errors("matching the games"), ProgressBar("Matching") as bar:
-                for start in range(0, len(title_ids), TITLES_PER_REQUEST):
-                    batch = title_ids[start:start + TITLES_PER_REQUEST]
-                    links.update(cls._fetch_links(user, batch))
-                    bar.update(start + len(batch), len(title_ids))
+            with _translate_errors("matching the games"), progress("Matching") as bar:
+                try:
+                    fetch(MATCHING_WORKERS)
+                except PSNAWPTooManyRequestsError:
+                    if back_off is None:
+                        raise
+                    back_off()
+                    fetch(1)
         except (PSNError, PSNAWPForbiddenError):
-            warnings.append(
+            warnings.append(Notice(
+                "matched_by_name",
                 "PlayStation did not say which trophies belong to some games, so those were matched "
-                "by name: a few may appear twice."
-            )
+                "by name: a few may appear twice.",
+            ))
         for s in playtimes:
             s.np_communication_ids = links.get(s.title_id)
 
@@ -191,7 +300,9 @@ class PSNClient:
         return links
 
     @staticmethod
-    def _fetch(label: str, get_items: Callable, convert: Callable, warnings: list[str]) -> list | None:
+    def _fetch(
+        label: str, get_items: Callable, convert: Callable, warnings: list[Notice], progress: Callable = ProgressBar
+    ) -> list | None:
         """Fetch every item, showing progress. Return None if the data is private.
 
         An item with unexpected data is skipped (with a warning) instead of
@@ -200,7 +311,7 @@ class PSNClient:
         results = []
         skipped = 0
         try:
-            with _translate_errors("collecting the data"), ProgressBar(label) as bar:
+            with _translate_errors("collecting the data"), progress(label) as bar:
                 items = get_items()
                 for done, item in enumerate(items, start=1):
                     try:
@@ -213,7 +324,9 @@ class PSNClient:
         except PSNAWPNotFoundError:
             raise PSNError("The PlayStation API returned an error while collecting the data.") from None
         if skipped:
-            warnings.append(f"{label}: {skipped} item(s) skipped because PSN returned unexpected data.")
+            warnings.append(Notice(
+                "skipped", f"{label}: {skipped} item(s) skipped because PSN returned unexpected data."
+            ))
         return results
 
 

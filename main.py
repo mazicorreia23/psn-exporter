@@ -2,10 +2,12 @@
 and to an HTML page that shows them in the browser.
 
 Usage:
-    python main.py [online_id] [--output PATH]
+    python main.py                               opens the window
+    python main.py [online_id] [--output PATH]   runs in the terminal
 
-Without online_id, the program asks for the account name. The token is read from
-NPSSO_TOKEN (environment or .env file) or, if that is empty, asked for.
+In the terminal, without online_id, the program asks for the account name. The
+token is read from NPSSO_TOKEN (environment or .env file) or, if that is empty,
+asked for. The .exe always opens the window.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import sys
 from pathlib import Path
 
 try:
+    from app import run_window
     from exporter import build_document, save_json, save_text
     from matcher import match_games
     from page import build_page
@@ -46,6 +49,8 @@ MAX_TOKEN_ATTEMPTS = 3
 
 
 def _error(message: str) -> None:
+    if sys.stderr is None:  # the .exe has no terminal
+        return
     print(f"✖ {message}", file=sys.stderr, flush=True)
 
 
@@ -61,7 +66,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "online_id",
         nargs="?",
-        help="Online ID (PSN username) to export; if omitted, you are asked for it",
+        help="Online ID (PSN username) to export; without any argument, the window opens",
     )
     parser.add_argument(
         "-o", "--output",
@@ -219,16 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def _wait_before_closing() -> None:
-    """The .exe usually runs in its own window: keep it open so the result can be read."""
-    try:
-        input("\nPress Enter to close...")
-    except (KeyboardInterrupt, EOFError):
-        pass
-
-
 if __name__ == "__main__":
-    code = main()
-    if FROZEN:
-        _wait_before_closing()
-    sys.exit(code)
+    # The .exe has no terminal, so it always opens the window.
+    if FROZEN or len(sys.argv) == 1:
+        sys.exit(run_window(EXPORTS_DIR, _saved_token))
+    sys.exit(main())

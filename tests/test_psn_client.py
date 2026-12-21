@@ -12,6 +12,7 @@ from psnawp_api.models.listing import PaginationArguments
 from psnawp_api.models.trophies.trophy_titles import TrophyTitleIterator
 
 from matcher import PlaytimeEntry, TrophyEntry, match_games
+from pacing import Pacer
 from psn_client import PSNClient
 
 
@@ -63,7 +64,7 @@ def test_asks_for_at_most_five_titles_at_a_time():
     titles = {f"CUSA{n}": [f"NPWR{n}"] for n in range(12)}
     user = FakeUser(titles)
     links, warnings = link(user, titles)
-    assert [len(r) for r in user.requests] == [5, 5, 2]
+    assert sorted(len(r) for r in user.requests) == [2, 5, 5]  # sent at the same time, in any order
     assert links == [(f"NPWR{n}",) for n in range(12)]
     assert warnings == []
 
@@ -97,6 +98,7 @@ def test_collect_links_editions_through_the_title_id(monkeypatch):
     }
     user.trophy_titles = user.title_stats = None
     client = PSNClient.__new__(PSNClient)
+    client._pacer = Pacer(":memory:")
     monkeypatch.setattr(client, "get_user", lambda online_id: user)
     monkeypatch.setattr(client, "_fetch", lambda label, *_: data[label])
     trophies, playtimes, warnings = client.collect("Some_User")

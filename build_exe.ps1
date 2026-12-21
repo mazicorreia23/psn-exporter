@@ -8,7 +8,7 @@ if (-not (Test-Path $python)) { py -m venv .venv }
 & $python -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller
 if ($LASTEXITCODE) { throw "pip install failed" }
 
-& $python -m PyInstaller --noconfirm --clean --onefile --console --name psn-exporter `
+& $python -m PyInstaller --noconfirm --clean --onefile --windowed --name psn-exporter `
     --distpath dist --workpath build --specpath build main.py
 if ($LASTEXITCODE) { throw "PyInstaller failed" }
 
@@ -20,12 +20,15 @@ Copy-Item dist\psn-exporter.exe, .env.example $package
 psn-exporter - export a PSN account's trophies and play time to JSON and an HTML page
 
 1. Double-click psn-exporter.exe.
-2. Paste your NPSSO token and press Enter (it stays hidden while you paste).
-   How to get it: https://github.com/mazicorreia23/psn-exporter#-getting-the-npsso-token
-3. Type the Online ID of the account to export and press Enter.
+2. Type the Online ID of the account to look up and paste your NPSSO token.
+   The window explains how to get the token.
+3. Click "Look up games". The report opens in the same window when it is ready.
 
-The JSON file and the HTML page are saved in the "exports" folder, next to
-psn-exporter.exe. Double-click the .html file to see the games in your browser.
+The JSON file and the HTML report are also saved in the "exports" folder, next
+to psn-exporter.exe. "Export report" saves a copy wherever you want.
+
+If the window does not open, install Microsoft Edge WebView2:
+https://developer.microsoft.com/microsoft-edge/webview2/
 
 Optional: rename .env.example to .env and paste your token after "NPSSO_TOKEN="
 so you are not asked for it every time. Never share that file.
