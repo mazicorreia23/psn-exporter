@@ -40,6 +40,11 @@ _SYMBOLS = re.compile(r"[™®©℠]")
 _PUNCTUATION = re.compile(r"[^\w\s]|_")
 _NUMBERS = re.compile(r"\d+")
 
+# Some publishers name the trophy list, not the game: "RustTrophySet", "The trophy set of Citizen Sleeper."
+_LIST = r"trophy[\s_-]*(?:set|list|pack)"
+_LIST_SUFFIX = re.compile(rf"[\s:|_(\[–—-]*{_LIST}[\s.)\]]*$", re.IGNORECASE)
+_LIST_PREFIX = re.compile(rf"^\s*(?:the\s+)?{_LIST}\s+(?:of|for)\s+(.+?)[\s.]*$", re.IGNORECASE)
+
 _ROMAN_NUMERALS = {
     roman: str(value)
     for value, roman in enumerate(
@@ -253,6 +258,26 @@ def _sort_platforms(platforms: set[str]) -> list[str]:
     return sorted(platforms, key=lambda p: (PLATFORM_ORDER.index(p) if p in PLATFORM_ORDER else 99, p))
 
 
+def _without_list_words(name: str) -> str:
+    """Remove "Trophy Set" and the like, unless nothing else would be left."""
+    return _LIST_SUFFIX.sub("", _LIST_PREFIX.sub(r"\1", name)).strip() or name
+
+
+def _game_name(trophy: TrophyEntry, playtimes: list[PlaytimeEntry]) -> str:
+    """The name to show; it plays no part in the matching.
+
+    It is the name of the trophy list, which is the same for every edition. If that
+    is not the game's name, the play time records have it: the shortest one is the
+    least likely to be a special edition.
+    """
+    name = trophy.name or ""
+    cleaned = _without_list_words(name)
+    if cleaned == name and not _LIST_SUFFIX.search(name):
+        return name
+    names = [_without_list_words(s.name.strip()) for s in playtimes if s.name and s.name.strip()]
+    return min(names, key=len) if names else cleaned
+
+
 def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> Game:
     platforms = set(trophy.platforms) if trophy else set()
     platforms.update(s.platform for s in playtimes if s.platform)
@@ -272,7 +297,7 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
         earned = sum(breakdown.values())
         total = sum(trophy.defined.get(k, 0) for k in ("bronze", "silver", "gold", "platinum"))
         progress = trophy.progress
-        name = trophy.name
+        name = _game_name(trophy, playtimes)
     else:
         breakdown = earned = total = progress = None
         name = playtimes[0].name if playtimes else ""

@@ -104,3 +104,27 @@ def test_single_letter_numerals_do_not_mix_sequels():
 
 def test_single_letters_are_not_converted():
     assert normalize_name("Mega Man X") != normalize_name("Mega Man 10")
+
+
+# --- Name shown ---
+
+@pytest.mark.parametrize(("list_name", "name"), [
+    ("RustTrophySet", "Rust"),
+    ("Descenders Trophy Set", "Descenders"),
+    ("Troopers Trophyset", "Troopers"),
+    ("The trophy set of Citizen Sleeper.", "Citizen Sleeper"),
+    ("Some Game - Trophy List", "Some Game"),
+    ("Trophy Set", "Trophy Set"),
+    ("Trophy Hunter", "Trophy Hunter"),
+    ("Settlers.", "Settlers."),
+])
+def test_words_about_the_trophy_list_are_removed(list_name, name):
+    assert hours(match_games([trophy(list_name)], [])) == [(name, None)]
+
+
+def test_the_name_comes_from_the_play_time_when_the_list_does_not_have_it():
+    lists = [trophy("Firewall Trophy Set", "NPWR_F")]
+    records = [
+        played("Firewall Zero Hour Deluxe Edition", 1, ("NPWR_F",)), played("Firewall Zero Hour", 3, ("NPWR_F",)),
+    ]
+    assert hours(match_games(lists, records)) == [("Firewall Zero Hour", 4)]
