@@ -1,4 +1,4 @@
-"""Building and saving the JSON file."""
+"""Building the JSON document and saving the exported files."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ def _game_to_dict(g: Game) -> dict:
         "trophy_progress_pct": g.trophy_progress_pct,
         "has_platinum": g.has_platinum,
         "trophy_breakdown": g.trophy_breakdown,
+        "first_played": _iso_utc(g.first_played),
+        "cover_url": g.cover_url,
     }
 
 
@@ -57,8 +59,11 @@ def build_document(psn_id: str, games: list[Game]) -> dict:
 
 
 def save_json(document: dict, path: Path) -> Path:
+    return save_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", path)
+
+
+def save_text(content: str, path: Path) -> Path:
     """Write via a temporary file, so a failure never damages an earlier export."""
-    content = json.dumps(document, ensure_ascii=False, indent=2) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     try:

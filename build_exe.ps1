@@ -17,14 +17,15 @@ Remove-Item $package -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $package | Out-Null
 Copy-Item dist\psn-exporter.exe, .env.example $package
 @"
-psn-exporter - export a PSN account's trophies and play time to JSON
+psn-exporter - export a PSN account's trophies and play time to JSON and an HTML page
 
 1. Double-click psn-exporter.exe.
 2. Paste your NPSSO token and press Enter (it stays hidden while you paste).
    How to get it: https://github.com/mazicorreia23/psn-exporter#-getting-the-npsso-token
 3. Type the Online ID of the account to export and press Enter.
 
-The JSON file is saved in the "exports" folder, next to psn-exporter.exe.
+The JSON file and the HTML page are saved in the "exports" folder, next to
+psn-exporter.exe. Double-click the .html file to see the games in your browser.
 
 Optional: rename .env.example to .env and paste your token after "NPSSO_TOKEN="
 so you are not asked for it every time. Never share that file.
