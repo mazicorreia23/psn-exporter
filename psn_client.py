@@ -15,6 +15,7 @@ import requests
 from psnawp_api import PSNAWP
 from psnawp_api.core.psnawp_exceptions import (
     PSNAWPAuthenticationError,
+    PSNAWPBadRequestError,
     PSNAWPError,
     PSNAWPForbiddenError,
     PSNAWPInvalidTokenError,
@@ -27,6 +28,8 @@ from matcher import PlaytimeEntry, TrophyEntry
 from progress import ProgressBar
 
 NPSSO_LENGTH = 64
+# PSN rejects requests for the trophy lists of more than 5 titles.
+TITLES_PER_REQUEST = 5
 _NPSSO_FORMAT = re.compile(r"[A-Za-z0-9]{64}")
 _ONLINE_ID_FORMAT = re.compile(r"[A-Za-z][A-Za-z0-9_-]{2,15}")
 
@@ -144,7 +147,48 @@ class PSNClient:
                 f"The profile of '{online_id}' is private: neither the trophies nor the game history "
                 "are visible. The account owner has to change the privacy settings."
             )
+        if trophies and playtimes:
+            self._link_trophies(user, playtimes, warnings)
         return trophies or [], playtimes or [], warnings
+
+    @classmethod
+    def _link_trophies(cls, user, playtimes: list[PlaytimeEntry], warnings: list[str]) -> None:
+        """Fill in `np_communication_ids`, asking PSN for the trophy list of each title ID.
+
+        This only improves the matching: if it fails, the titles left are matched
+        by name instead of losing the whole export.
+        """
+        title_ids = list(dict.fromkeys(s.title_id for s in playtimes if s.title_id))
+        links: dict[str, tuple[str, ...]] = {}
+        try:
+            with _translate_errors("matching the games"), ProgressBar("Matching") as bar:
+                for start in range(0, len(title_ids), TITLES_PER_REQUEST):
+                    batch = title_ids[start:start + TITLES_PER_REQUEST]
+                    links.update(cls._fetch_links(user, batch))
+                    bar.update(start + len(batch), len(title_ids))
+        except (PSNError, PSNAWPForbiddenError):
+            warnings.append(
+                "PlayStation did not say which trophies belong to some games, so those were matched "
+                "by name: a few may appear twice."
+            )
+        for s in playtimes:
+            s.np_communication_ids = links.get(s.title_id)
+
+    @classmethod
+    def _fetch_links(cls, user, title_ids: list[str]) -> dict[str, tuple[str, ...]]:
+        """Return the trophy list IDs of each title; titles unknown to PSN are left out."""
+        links: dict[str, tuple[str, ...]] = {title_id: () for title_id in title_ids}
+        try:
+            for t in user.trophy_titles_for_title(title_ids=title_ids):
+                if t.np_title_id in links and t.np_communication_id:
+                    links[t.np_title_id] += (t.np_communication_id,)
+        except (PSNAWPNotFoundError, PSNAWPBadRequestError, TypeError) as e:
+            # One title can spoil the whole request: PSN rejects unknown IDs, and
+            # PSNAWP raises TypeError if a title comes without its "trophyTitles".
+            if len(title_ids) > 1:
+                return {k: v for title_id in title_ids for k, v in cls._fetch_links(user, [title_id]).items()}
+            return links if isinstance(e, TypeError) else {}
+        return links
 
     @staticmethod
     def _fetch(label: str, get_items: Callable, convert: Callable, warnings: list[str]) -> list | None:

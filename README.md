@@ -16,6 +16,7 @@ Online ID of the account to look up: Some_User
 Collecting data for 'Some_User'...
 Trophies   [██████████████████████████████] 100%  120/120
 Play time  [██████████████████████████████] 100%  95/95
+Matching   [██████████████████████████████] 100%  95/95
 ✔ 131 games · 1520.4 h · 2310 trophies · 14 platinums
 ✔ File saved to: exports/Some_User.json
 ```
@@ -80,6 +81,8 @@ Files are saved as `exports/<online_id>.json` by default. Exporting the same acc
 
 To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
 
+To run the tests (no PSN account needed): `python -m pip install pytest` and then `python -m pytest`, with the Python in `.venv`.
+
 ## 📄 Output
 
 ```json
@@ -112,7 +115,9 @@ To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy
 - Games are sorted by hours played. `trophy_breakdown` counts the trophies **earned**.
 - PlayStation only records play time for PS4 and PS5, so PS3 and PS Vita games have `hours_played: null`.
 - Betas, demos and apps without trophies have most trophy fields set to `null`.
-- Trophies and play time are matched by game name and platform, so an occasional game may appear twice.
+- Trophies and play time are matched by the IDs that PlayStation gives to each game. The game name is only used when there is no ID match, so an occasional game may still appear twice.
+- Collections with several trophy lists have a single play time, so they may appear as an extra entry with the hours.
+- Matching takes about 3 seconds for every 5 games, because of the request limit.
 
 <details>
 <summary>Exit codes</summary>
