@@ -11,6 +11,8 @@ __pycache__/
 exports/
 *.json
 *.json.tmp
+*.html
+*.html.tmp
 
 # Never store secrets
 .env

@@ -2,9 +2,10 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 
-Export the trophies and play time of a PlayStation Network account to a clean JSON file. All you need is its Online ID.
+Export the trophies and play time of a PlayStation Network account to a clean JSON file and a page you can browse. All you need is its Online ID.
 
 - 🏆 **Trophies and hours together:** matches each game's trophies with its play time
+- 🖼️ **Your collection in the browser:** a page with covers, search, filters and sorting
 - 🔎 **Any visible account:** yours, or anyone whose privacy settings allow it
 - 🔑 **Token check:** confirms that PlayStation accepts your token before starting
 - 📊 **Progress bars:** shows how many games have been collected
@@ -18,6 +19,7 @@ Trophies   [██████████████████████�
 Play time  [██████████████████████████████] 100%  95/95
 ✔ 131 games · 1520.4 h · 2310 trophies · 14 platinums
 ✔ File saved to: exports/Some_User.json
+✔ Page saved to: exports/Some_User.html (open it in your browser)
 ```
 
 ## ⬇️ Download (Windows, no installation)
@@ -26,7 +28,7 @@ Play time  [██████████████████████�
 2. Double-click **`psn-exporter.exe`**.
 3. Paste your [NPSSO token](#-getting-the-npsso-token) and type the Online ID of the account to export.
 
-The JSON file is saved in an `exports` folder next to the `.exe`.
+The files are saved in an `exports` folder next to the `.exe`. Double-click the `.html` one to see the games.
 
 > [!NOTE]
 > The `.exe` is not signed, so Windows may show "Windows protected your PC". Click **More info** and then **Run anyway**.
@@ -76,7 +78,7 @@ On macOS / Linux, use `.venv/bin/python` instead of `.venv\Scripts\python.exe`.
 .venv\Scripts\python.exe main.py Some_User -o my_file.json  # chooses the file
 ```
 
-Files are saved as `exports/<online_id>.json` by default. Exporting the same account again replaces its file.
+Files are saved as `exports/<online_id>.json` and `exports/<online_id>.html` by default. With `-o my_file.json`, the page is saved next to it as `my_file.html`. Exporting the same account again replaces its files.
 
 To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
 
@@ -103,7 +105,9 @@ To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy
       "trophies_total": 45,
       "trophy_progress_pct": 58,
       "has_platinum": false,
-      "trophy_breakdown": { "bronze": 24, "silver": 5, "gold": 1, "platinum": 0 }
+      "trophy_breakdown": { "bronze": 24, "silver": 5, "gold": 1, "platinum": 0 },
+      "first_played": "2025-10-02T18:40:00Z",
+      "cover_url": "https://example.com/cover.png"
     }
   ]
 }
@@ -111,6 +115,7 @@ To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy
 
 - Games are sorted by hours played. `trophy_breakdown` counts the trophies **earned**.
 - PlayStation only records play time for PS4 and PS5, so PS3 and PS Vita games have `hours_played: null`.
+- `first_played` and `cover_url` are `null` when PlayStation does not send them.
 - Betas, demos and apps without trophies have most trophy fields set to `null`.
 - Trophies and play time are matched by game name and platform, so an occasional game may appear twice.
 
@@ -129,6 +134,12 @@ To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy
 | 130 | Cancelled by the user |
 
 </details>
+
+## 🖼️ The page
+
+Open the `.html` file in any recent browser. It lists the games with their covers, hours and trophies, and lets you search, filter by platform or trophies, and sort. Click a game to see all its details. The text is in Portuguese if your browser is, and in English otherwise.
+
+The data is inside the file. Only the covers are loaded from PlayStation's servers, so without Internet access a drawing appears in their place.
 
 ## 🙏 Credits
 

@@ -52,6 +52,7 @@ class TrophyEntry:
     progress: int | None = None
     earned: dict[str, int] = field(default_factory=dict)  # bronze/silver/gold/platinum
     defined: dict[str, int] = field(default_factory=dict)
+    icon_url: str | None = None
 
 
 @dataclass
@@ -61,6 +62,8 @@ class PlaytimeEntry:
     name: str
     platform: str | None  # "PS4", "PS5" or None if unknown
     title_id: str | None = None
+    first_played: datetime | None = None
+    image_url: str | None = None
     duration: timedelta | None = None
     times_played: int | None = None
     last_played: datetime | None = None
@@ -80,6 +83,8 @@ class Game:
     trophy_progress_pct: int | None
     has_platinum: bool
     trophy_breakdown: dict[str, int] | None
+    first_played: datetime | None = None
+    cover_url: str | None = None
 
 
 def normalize_name(name: str | None) -> str:
@@ -205,6 +210,12 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
     durations = [s.duration for s in playtimes if s.duration is not None]
     counts = [s.times_played for s in playtimes if s.times_played is not None]
     dates = [s.last_played for s in playtimes if s.last_played is not None]
+    first_dates = [s.first_played for s in playtimes if s.first_played is not None]
+
+    # The game's own cover (the PS5 one first); the trophy list icon only if there is none.
+    covers = [s.image_url for s in sorted(playtimes, key=lambda s: s.platform != "PS5") if s.image_url]
+    if trophy is not None and trophy.icon_url:
+        covers.append(trophy.icon_url)
 
     if trophy is not None:
         breakdown = {k: trophy.earned.get(k, 0) for k in ("bronze", "silver", "gold", "platinum")}
@@ -227,4 +238,6 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
         trophy_progress_pct=progress,
         has_platinum=bool(breakdown and breakdown["platinum"] > 0),
         trophy_breakdown=breakdown,
+        first_played=min(first_dates) if first_dates else None,
+        cover_url=covers[0] if covers else None,
     )
