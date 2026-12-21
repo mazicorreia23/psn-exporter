@@ -12,6 +12,7 @@ exports/
 *.json
 *.json.tmp
 *.html
+!static/index.html
 *.html.tmp
 
 # Never store secrets

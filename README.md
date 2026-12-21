@@ -146,6 +146,28 @@ Open the `.html` file in any recent browser. It lists the games with their cover
 
 The data is inside the file. Only the covers are loaded from PlayStation's servers, so without Internet access a drawing appears in their place.
 
+## 🌐 The website
+
+`web.py` is a site where each visitor pastes their own token, chooses an Online ID, follows the progress and then browses the games or downloads the JSON.
+
+To try it on your computer (Windows):
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+.venv\Scripts\python.exe web.py
+```
+
+Then open <http://localhost:8000>.
+
+To put it online, `render.yaml` has the settings for [Render](https://render.com/docs/free): create a new Blueprint there and choose this repository. The free plan goes to sleep after 15 minutes without visits and takes about a minute to wake up.
+
+- The token is sent over HTTPS in the body of the request, is held in memory only during the search, and is never saved or logged. Always serve the site over HTTPS.
+- Results stay in memory for up to 30 minutes, or until the visitor starts a new search. A restart loses them.
+- Up to 3 searches run at the same time, because PlayStation sees them all coming from the same address. Run a single process.
+
+> [!WARNING]
+> The [PSN terms](https://www.playstation.com/en-au/legal/psn-terms-of-service) forbid sharing account details and using unauthorised software, and breaking them can lead to a suspension. A public site asks visitors to take that risk, so keep the notice shown next to the token field.
+
 ## 🙏 Credits
 
 Built with [PSNAWP](https://github.com/isFakeAccount/psnawp) and [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz). This is an unofficial project, not affiliated with Sony Interactive Entertainment.
