@@ -240,6 +240,7 @@ def _convert_trophies(t) -> TrophyEntry:
         progress=t.progress,
         earned=_trophy_set_to_dict(t.earned_trophies),
         defined=_trophy_set_to_dict(t.defined_trophies),
+        icon_url=t.title_icon_url,
     )
 
 
@@ -252,4 +253,6 @@ def _convert_playtime(s) -> PlaytimeEntry:
         duration=s.play_duration,
         times_played=s.play_count,
         last_played=s.last_played_date_time,
+        first_played=s.first_played_date_time,
+        image_url=s.image_url,
     )
