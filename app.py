@@ -3,8 +3,8 @@
 The page in `ui.py` calls the public methods of `Api`; pywebview runs each call
 in its own thread. The search has a thread too, so the window never blocks.
 
-The token is held in memory only until the search starts. It is never written to
-disk, logged or sent back to the page.
+The token is held in memory only until PlayStation accepts it. It is never written
+to disk, logged or sent back to the page.
 """
 
 from __future__ import annotations
@@ -73,6 +73,8 @@ class Job:
         self.saved_to: str | None = None
         self.cancelled = False
         self.client: PSNClient | None = None
+        self._services: dict[str, str | None] = {}  # trophy list ID -> service name
+        self._lock = threading.Lock()
 
     def progress(self, label: str) -> JobProgress:
         return JobProgress(self, label)
@@ -85,6 +87,8 @@ class Job:
         self.cancelled = True
         if self.client is not None:
             self.client.cancel()
+            if self.state != "running":  # otherwise, `run` closes it
+                self.client.close()
 
     def start_step(self, label: str) -> None:
         self.check()
@@ -100,6 +104,7 @@ class Job:
             self.start_step("Account")
             trophies, playtimes, warnings = self.client.collect(self.online_id)
             self.start_step("Report")
+            self._services = {t.np_communication_id: t.service_name for t in trophies if t.np_communication_id}
             self.document = build_document(self.online_id, match_games(trophies, playtimes))
             self.page = build_page(self.document)
             self.warnings = list(dict.fromkeys(w.code for w in warnings))
@@ -111,9 +116,26 @@ class Job:
             self._fail(ERROR_CODES.get(type(e), "psn"))
         except Exception:  # noqa: BLE001 — a traceback could contain request details
             self._fail("unexpected")
-        finally:
-            if self.client is not None:
-                self.client.close()
+        if self.state != "done" and self.client is not None:  # once done, it is needed by `trophies`
+            self.client.close()
+
+    def trophies(self, list_id: str) -> dict:
+        """The trophies of a game, asked for only once. They are added to the report and the saved files."""
+        if self.state != "done" or list_id not in self._services:
+            return {"error": "unexpected"}
+        game = next(g for g in self.document["games"] if g["trophy_list_id"] == list_id)
+        if "trophies" not in game:
+            try:
+                found = self.client.game_trophies(list_id, self._services[list_id])
+            except PSNError as e:
+                return {"error": ERROR_CODES.get(type(e), "psn")}
+            except Exception:  # noqa: BLE001 — includes having been cancelled
+                return {"error": "unexpected"}
+            with self._lock:
+                game["trophies"] = found
+                self.page = build_page(self.document)
+                self._save()
+        return {"trophies": game["trophies"]}
 
     def _save(self) -> None:
         """Same files as in the terminal. If it fails, the report can still be seen and exported."""
@@ -122,7 +144,8 @@ class Job:
             save_text(self.page, self.exports_dir / f"{self.online_id}.html")
             self.saved_to = str(self.exports_dir)
         except OSError:
-            self.warnings.append("not_saved")
+            if "not_saved" not in self.warnings:
+                self.warnings.append("not_saved")
 
     def _fail(self, error: str) -> None:
         self.error = error
@@ -193,7 +216,7 @@ class Api:
             "step": job.step,
             "done": job.done,
             "total": job.total,
-            "waiting": client.seconds_waiting() if client is not None and job.state == "running" else 0,
+            "waiting": client.seconds_waiting() if client is not None else 0,
             "error": job.error,
             "warnings": job.warnings,
             "online_id": job.online_id,
@@ -207,6 +230,10 @@ class Api:
     def report(self) -> str:
         """The HTML page of the last search."""
         return self._job.page if self._job else ""
+
+    def trophies(self, list_id: str) -> dict:
+        """The trophies of one game of the report, earned or not."""
+        return self._job.trophies(str(list_id)) if self._job else {"error": "unexpected"}
 
     def export(self, kind: str) -> dict:
         """Ask where to save a copy of the report ("html") or of the data ("json")."""

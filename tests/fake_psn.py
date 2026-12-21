@@ -20,6 +20,8 @@ class FakePSN:
         self.offline = False
         self.active = self.most_active = 0
         self.matching_requests = 0
+        self.trophy_requests = 0
+        self.fail_trophies = []  # status codes for the next requests for a game's trophies
         self._lock = threading.Lock()
 
     def request(self, session, method, url, params=None, data=None, headers=None, timeout=None, **_):
@@ -56,6 +58,9 @@ class FakePSN:
             return 200, {"profile": {"onlineId": "Some_User", "accountId": "1"}}, {}
         if url.endswith("/titles/trophyTitles"):
             return self._links(params["npTitleIds"].split(","))
+        if "/npCommunicationIds/" in url:
+            assert params == {"npServiceName": "trophy2" if int(url.split("NPWR")[1][:5]) % 2 else "trophy"}
+            return self._game_trophies(url)
         if url.endswith("/trophyTitles"):
             return self._page("trophyTitles", [self._trophies(i) for i in range(self.games) if i % 7], params)
         if "gamelist" in url:
@@ -83,6 +88,26 @@ class FakePSN:
         ]
         return 200, {"titles": titles}, {}
 
+    def _game_trophies(self, url):
+        """12 trophies. PSN's second answer comes in another order and without the last one (a new expansion)."""
+        self.trophy_requests += 1
+        if self.fail_trophies:
+            return self.fail_trophies.pop(0), {}, {}
+        if "/users/" in url:
+            earned = [
+                {"trophyId": n, "earned": n % 3 == 0, "trophyEarnedRate": str(90 - n * 7.5)}
+                | ({"earnedDateTime": f"2025-05-{n + 1:02}T20:00:00Z"} if n % 3 == 0 else {})
+                | ({"progress": "4", "progressRate": 40} if n == 4 else {})
+                for n in reversed(range(11))
+            ]
+            return 200, {"trophies": earned}, {}
+        kinds = ["platinum", "gold", "silver"] + ["bronze"] * 9
+        return 200, {"trophies": [
+            {"trophyId": n, "trophyName": f"Trophy {n}", "trophyDetail": f"Do the thing number {n}.",
+             "trophyType": kinds[n], "trophyHidden": n in (3, 5)}
+            for n in range(12)
+        ]}, {}
+
     @staticmethod
     def _name(i):
         words = ("Crimson", "Silent", "Hollow", "Neon", "Last"), ("Harbor", "Orbit", "Kingdom", "Circuit", "Garden")
@@ -91,7 +116,8 @@ class FakePSN:
     def _trophies(self, i):
         earned = {"bronze": i % 20, "silver": i % 6, "gold": i % 3, "platinum": int(i % 9 == 0)}
         return {
-            "npCommunicationId": f"NPWR{i:05}_00", "trophyTitleName": self._name(i),
+            "npCommunicationId": f"NPWR{i:05}_00", "npServiceName": "trophy2" if i % 2 else "trophy",
+            "trophyTitleName": self._name(i),
             "trophyTitlePlatform": "PS5" if i % 2 else "PS4", "progress": 100 if i % 9 == 0 else i * 7 % 100,
             "earnedTrophies": earned, "definedTrophies": {"bronze": 25, "silver": 8, "gold": 4, "platinum": 1},
             "lastUpdatedDateTime": "2026-01-01T00:00:00Z",

@@ -59,6 +59,7 @@ class TrophyEntry:
     earned: dict[str, int] = field(default_factory=dict)  # bronze/silver/gold/platinum
     defined: dict[str, int] = field(default_factory=dict)
     icon_url: str | None = None
+    service_name: str | None = None  # "trophy" or "trophy2"; PSN needs it to list the trophies
 
 
 @dataclass
@@ -94,6 +95,7 @@ class Game:
     trophy_breakdown: dict[str, int] | None
     first_played: datetime | None = None
     cover_url: str | None = None
+    np_communication_id: str | None = None
 
 
 def normalize_name(name: str | None) -> str:
@@ -288,4 +290,5 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
         trophy_breakdown=breakdown,
         first_played=min(first_dates) if first_dates else None,
         cover_url=covers[0] if covers else None,
+        np_communication_id=trophy.np_communication_id if trophy else None,
     )

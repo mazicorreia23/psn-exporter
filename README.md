@@ -117,7 +117,8 @@ To run the tests (no PSN account needed): `python -m pip install pytest` and the
       "has_platinum": false,
       "trophy_breakdown": { "bronze": 24, "silver": 5, "gold": 1, "platinum": 0 },
       "first_played": "2025-10-02T18:40:00Z",
-      "cover_url": "https://example.com/cover.png"
+      "cover_url": "https://example.com/cover.png",
+      "trophy_list_id": "NPWR00000_00"
     }
   ]
 }
@@ -125,6 +126,7 @@ To run the tests (no PSN account needed): `python -m pip install pytest` and the
 
 - Games are sorted by hours played. `trophy_breakdown` counts the trophies **earned**.
 - PlayStation only records play time for PS4 and PS5, so PS3 and PS Vita games have `hours_played: null`.
+- In the window, games you have opened also have `trophies`: every trophy of the game, with its name, description, type and whether it was earned (`earned`, `earned_at`).
 - `first_played` and `cover_url` are `null` when PlayStation does not send them.
 - Betas, demos and apps without trophies have most trophy fields set to `null`.
 - Trophies and play time are matched by the IDs that PlayStation gives to each game. The game name is only used when there is no ID match, so an occasional game may still appear twice.
@@ -149,7 +151,7 @@ To run the tests (no PSN account needed): `python -m pip install pytest` and the
 
 ## 🖼️ The page
 
-Open the `.html` file in any recent browser. It lists the games with their covers, hours and trophies, and lets you search, filter by platform or trophies, and sort. Click a game to see all its details. The text is in Portuguese if your browser is, and in English otherwise.
+Open the `.html` file in any recent browser. It lists the games with their covers, hours and trophies, and lets you search, filter by platform or trophies, and sort. Click a game to see all its details. In the program's window, that also loads its trophies and shows which ones are missing and which ones were earned; it takes 2 requests, so it is done one game at a time. A saved or exported report only has the trophies of the games you opened before. The text is in Portuguese if your browser is, and in English otherwise.
 
 The data is inside the file. Only the covers are loaded from PlayStation's servers, so without Internet access a drawing appears in their place.
 

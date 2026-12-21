@@ -139,6 +139,43 @@ def test_the_report_is_shown_even_if_it_cannot_be_saved(psn, tmp_path):
     assert api.report()
 
 
+def test_trophies_of_a_game(psn, api, tmp_path):
+    api.start(TOKEN, "Some_User")
+    wait(api)
+    trophies = api.trophies("NPWR00001_00")["trophies"]
+    assert [t["name"] for t in trophies if t["earned"]] == ["Trophy 0", "Trophy 3", "Trophy 6", "Trophy 9"]
+    assert len(trophies) == 12 and not trophies[11]["earned"]  # not in PSN's second answer
+    assert (trophies[4]["progress_pct"], trophies[4]["earned_by_pct"]) == (40, 60.0)
+    assert api.trophies("NPWR00001_00")["trophies"] == trophies
+    assert psn.trophy_requests == 2  # asked for only once
+    api.trophies("NPWR00002_00")
+
+    games = json.loads((tmp_path / "exports" / "Some_User.json").read_text("utf-8"))["games"]
+    assert {g["trophy_list_id"] for g in games if "trophies" in g} == {"NPWR00001_00", "NPWR00002_00"}
+    assert "Do the thing number 11" in api.report()
+
+
+def test_trophies_errors_can_be_tried_again(psn, api):
+    api.start(TOKEN, "Some_User")
+    wait(api)
+    assert api.trophies("../me") == {"error": "unexpected"}
+    assert psn.trophy_requests == 0
+    psn.fail_trophies = [403, 429]
+    assert api.trophies("NPWR00001_00") == {"error": "private_profile"}
+    assert api.trophies("NPWR00001_00") == {"error": "rate_limit"}
+    assert api.trophies("NPWR00001_00")["trophies"]
+    api.cancel()  # "New search"
+    assert api.trophies("NPWR00002_00") == {"error": "unexpected"}
+
+
+def test_the_token_is_forgotten_once_accepted(psn):
+    client = PSNClient(TOKEN, Quiet)
+    client.verify_token()
+    client.collect("Some_User")
+    assert client._psnawp.authenticator.npsso_cookie == ""
+    client.close()
+
+
 class Window:
     def __init__(self, answer): self.answer = answer
     def create_file_dialog(self, *_, **__): return self.answer

@@ -348,8 +348,26 @@ iframe { flex: 1; width: 100%; border: 0; }
     backToForm("");
   });
   $("again").addEventListener("click", () => {
+    api.cancel();
     $("report").removeAttribute("srcdoc");
     backToForm("");
+  });
+
+  // The report cannot call the program: it asks for a game's trophies with a message.
+  const report = $("report");
+  report.addEventListener("load", () => report.contentWindow.postMessage({ type: "host" }, "*"));
+  window.addEventListener("message", async event => {
+    if (event.source !== report.contentWindow || event.data?.type !== "trophies") return;
+    const id = String(event.data.id);
+    const answer = data => report.contentWindow?.postMessage({ type: "trophies", id, ...data }, "*");
+    const watch = setInterval(async () => {
+      const { waiting } = await api.status();
+      if (waiting > 5) answer({ waiting });
+    }, 1000);
+    let result;
+    try { result = await api.trophies(id); } catch { result = { error: "unexpected" }; }
+    clearInterval(watch);
+    answer(result.error ? { error: T.errors[result.error] || T.errors.unexpected } : result);
   });
 
   async function save(kind) {

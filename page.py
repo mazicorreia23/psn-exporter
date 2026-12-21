@@ -86,6 +86,20 @@ header p { margin: 8px 0 0; }
 
 dialog { width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; border: 0; border-radius: 14px; padding: 24px; background: var(--bg); color: var(--ink); }
 dialog::backdrop { background: rgb(0 0 0 / .6); }
+#d-trophies { margin: 4px 0 20px; border-top: 1px solid var(--field); padding-top: 18px; }
+#d-trophies p { margin: 0; color: var(--soft); }
+.tabs { display: flex; gap: 8px; margin-bottom: 8px; }
+.tabs button, .again { min-height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: none; cursor: pointer; }
+.tabs [aria-pressed="true"] { background: #0a4fc4; border-color: #0a4fc4; color: #fff; font-weight: 600; }
+.again { margin-top: 10px; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: grid; grid-template-columns: 48px 1fr auto; gap: 14px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--field); }
+.list img, .list i { width: 48px; height: 48px; border-radius: 8px; background: var(--field); object-fit: cover; }
+.list b { display: block; line-height: 1.3; overflow-wrap: anywhere; }
+.list span { display: block; font-size: 14px; line-height: 1.4; color: var(--soft); overflow-wrap: anywhere; }
+.list .side { text-align: end; }
+.list .side b { font-size: 14px; }
+.reveal { padding: 0; border: 0; background: none; font-size: 14px; color: var(--blue); text-decoration: underline; cursor: pointer; }
 .detail { display: grid; grid-template-columns: 220px 1fr; gap: 24px; }
 dialog h2 { margin: 0; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
 dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; margin: 16px 0; }
@@ -143,6 +157,7 @@ dialog form button { display: block; margin-inline-start: auto; min-height: 44px
 </main>
 <dialog id="dialog" aria-labelledby="d-name">
   <div class="detail"><div id="d-cover"></div><div><h2 id="d-name"></h2><dl id="d-list"></dl></div></div>
+  <section id="d-trophies" aria-live="polite" hidden></section>
   <form method="dialog"><button data-t="close">Close</button></form>
 </dialog>
 <script type="application/json" id="data">__DATA__</script>
@@ -155,6 +170,10 @@ dialog form button { display: block; margin-inline-start: auto; min-height: 44px
     dHours: "Hours played", times: "Times played", first: "First played", last: "Last played",
     dTrophies: "Trophies", dProgress: "Trophy progress", dPlatform: "Platform",
     asc: "Ascending", desc: "Descending",
+    missing: "Missing", owned: "Earned", loading: "Loading the trophies...", retry: "Try again",
+    waiting: "Waiting for PlayStation's request limit:", minutes: "min",
+    hiddenTrophy: "Hidden trophy", reveal: "Show it", earnedOn: "Earned on", players: "of players have it", done: "done",
+    notLoaded: "To see here which trophies are missing, open this game in the program before exporting the report.",
   };
   const PT = {
     title: "Jogos PSN de", exported: "Exportado em", of: "de", shown: "jogos na lista", oneShown: "jogo na lista",
@@ -162,6 +181,10 @@ dialog form button { display: block; margin-inline-start: auto; min-height: 44px
     dHours: "Horas jogadas", times: "Vezes jogado", first: "Jogado pela primeira vez", last: "Jogado pela última vez",
     dTrophies: "Troféus", dProgress: "Progresso dos troféus", dPlatform: "Plataforma",
     asc: "Crescente", desc: "Decrescente",
+    missing: "Faltam", owned: "Já ganhos", loading: "A carregar os troféus...", retry: "Tentar de novo",
+    waiting: "À espera do limite de pedidos da PlayStation:", minutes: "min",
+    hiddenTrophy: "Troféu secreto", reveal: "Mostrar", earnedOn: "Ganho em", players: "dos jogadores têm-no", done: "feito",
+    notLoaded: "Para veres aqui os troféus que faltam, abre este jogo no programa antes de exportar o relatório.",
     games: "jogos", hours: "horas jogadas", trophies: "troféus", platinums: "platinas",
     search: "Pesquisar pelo nome", platform: "Plataforma", status: "Troféus", all: "Todos", allPlatforms: "Todas",
     withPlatinum: "Com platina", complete: "100% completo", inProgress: "Em progresso", zero: "Nenhum troféu ganho", noData: "Sem dados de troféus",
@@ -250,7 +273,83 @@ dialog form button { display: block; margin-inline-start: auto; min-height: 44px
     return li;
   }
 
+  // The trophies of each game are asked for when it is opened, and only inside the program.
+  let host = false, opened = null;
+  window.addEventListener("message", event => {
+    if (event.source !== window.parent || window.parent === window) return;
+    const { type, id, trophies, error, waiting } = event.data || {};
+    if (type === "host") host = true;
+    if (type !== "trophies") return;
+    const g = doc.games.find(g => g.trophy_list_id === id);
+    if (!g) return;
+    if (trophies) g.trophies = trophies;
+    g.waiting = waiting;
+    g.error = error;
+    g.asked = !trophies && !error;
+    if (g === opened) showTrophies(g);
+  });
+
+  function trophyItem(t) {
+    const li = el("li"), text = el("div"), side = el("div", "side");
+    let icon = el("i");
+    if (/^https?:\/\//i.test(t.icon_url || "") && (t.earned || !t.hidden)) {
+      icon = el("img");
+      icon.alt = "";
+      icon.loading = "lazy";
+      icon.addEventListener("error", () => icon.replaceWith(el("i")));
+      icon.src = t.icon_url;
+    }
+    const describe = () => text.replaceChildren(el("b", "", t.name), el("span", "", t.detail));
+    if (t.hidden && !t.earned) {
+      const reveal = el("button", "reveal", T.reveal);
+      reveal.type = "button";
+      reveal.addEventListener("click", describe);
+      text.append(el("b", "", T.hiddenTrophy), reveal);
+    } else describe();
+    if (t.earned && t.earned_at) side.append(el("span", "", `${T.earnedOn} ${date(t.earned_at)}`));
+    if (!t.earned && t.progress_pct) side.append(el("span", "", `${t.progress_pct}% ${T.done}`));
+    if (t.earned_by_pct !== null) side.append(el("span", "", `${number(t.earned_by_pct)}% ${T.players}`));
+    side.prepend(el("b", "", T[t.type] || ""));
+    li.append(icon, text, side);
+    return li;
+  }
+
+  function showTrophies(g) {
+    const box = $("d-trophies");
+    box.hidden = !g.trophy_list_id;
+    if (box.hidden) return;
+    if (g.trophies) {
+      const list = el("ul", "list"), tabs = el("div", "tabs");
+      const groups = [[T.missing, g.trophies.filter(t => !t.earned)], [T.owned, g.trophies.filter(t => t.earned)]];
+      const buttons = groups.map(([label, items]) => {
+        const button = el("button", "", `${label} (${items.length})`);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          for (const b of buttons) b.setAttribute("aria-pressed", b === button);
+          list.replaceChildren(...items.map(trophyItem));
+        });
+        return button;
+      });
+      tabs.append(...buttons);
+      box.replaceChildren(tabs, list);
+      buttons[groups[0][1].length ? 0 : 1].click();
+    } else if (g.error) {
+      const again = el("button", "again", T.retry);
+      again.type = "button";
+      again.addEventListener("click", () => { g.error = null; showTrophies(g); });
+      box.replaceChildren(el("p", "", g.error), again);
+    } else if (host) {
+      const wait = g.waiting > 90 ? `${Math.ceil(g.waiting / 60)} ${T.minutes}` : `${g.waiting} s`;
+      box.replaceChildren(el("p", "", g.waiting ? `${T.waiting} ${wait}` : T.loading));
+      if (!g.asked) {
+        g.asked = true;
+        window.parent.postMessage({ type: "trophies", id: g.trophy_list_id }, "*");
+      }
+    } else box.replaceChildren(el("p", "", T.notLoaded));
+  }
+
   function open(g) {
+    opened = g;
     $("d-name").textContent = g.name;
     $("d-cover").replaceChildren(cover(g));
     const rows = [
@@ -266,7 +365,9 @@ dialog form button { display: block; margin-inline-start: auto; min-height: 44px
       for (const k of ["platinum", "gold", "silver", "bronze"]) rows.push([T[k], g.trophy_breakdown[k]]);
     }
     $("d-list").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", "", k), el("dd", "", v === "" ? "–" : v)]));
+    showTrophies(g);
     $("dialog").showModal();
+    $("dialog").scrollTop = 0;
   }
 
   const games = doc.games.map(g => ({ ...g, key: plain(g.name), status: status(g), node: card(g) }));

@@ -40,6 +40,7 @@ def _game_to_dict(g: Game) -> dict:
         "trophy_breakdown": g.trophy_breakdown,
         "first_played": _iso_utc(g.first_played),
         "cover_url": g.cover_url,
+        "trophy_list_id": g.np_communication_id,
     }
 
 

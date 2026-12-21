@@ -27,6 +27,7 @@ from psnawp_api.core.psnawp_exceptions import (
     PSNAWPTooManyRequestsError,
     PSNAWPUnauthorizedError,
 )
+from psnawp_api.utils import API_PATH, BASE_PATH
 
 from matcher import PlaytimeEntry, TrophyEntry
 from pacing import Pacer
@@ -138,6 +139,7 @@ class PSNClient:
         self._psnawp = PSNAWP(npsso)
         self._progress = progress
         self._pacer = pacer or Pacer()
+        self._account_id = ""  # of the last account collected
 
         authenticator = self._psnawp.authenticator
         builder = authenticator.request_builder
@@ -174,6 +176,8 @@ class PSNClient:
                 _ = self._psnawp.me().account_id
         except (PSNAWPForbiddenError, PSNAWPNotFoundError):
             raise PSNError("The PlayStation API returned an error while checking the token.") from None
+        # From here on, PSNAWP uses the access it was given: the token is no longer needed.
+        self._psnawp.authenticator.npsso_cookie = ""
 
     def get_user(self, online_id: str):
         try:
@@ -187,6 +191,7 @@ class PSNClient:
     def collect(self, online_id: str) -> tuple[list[TrophyEntry], list[PlaytimeEntry], list[Notice]]:
         """Return (trophies, play times, warnings)."""
         user = self.get_user(online_id)
+        self._account_id = user.account_id
         warnings: list[Notice] = []
 
         trophies = self._fetch("Trophies", user.trophy_titles, _convert_trophies, warnings, self._progress)
@@ -209,6 +214,33 @@ class PSNClient:
                 self.cancel()
                 raise
         return trophies or [], playtimes or [], warnings
+
+    def game_trophies(self, np_communication_id: str, service_name: str | None) -> list[dict]:
+        """Every trophy of a game (expansions too), saying which ones the account has. Makes 2 requests."""
+        ids = {"np_communication_id": np_communication_id, "trophy_group_id": "all"}
+        paths = (
+            API_PATH["trophies_for_title"].format(**ids),
+            API_PATH["trophies_earned_for_title"].format(account_id=self._account_id, **ids),
+        )
+        try:
+            with _translate_errors("collecting the trophies"):
+                # Without a limit, PSN sends all of them in one answer.
+                defined, earned = (
+                    self._psnawp.authenticator.get(
+                        url=BASE_PATH["trophies"] + path, params={"npServiceName": service_name or "trophy"}
+                    ).json().get("trophies") or []
+                    for path in paths
+                )
+        except PSNAWPForbiddenError:
+            raise PrivateProfileError("The trophies of this game are private.") from None
+        except PSNAWPNotFoundError:
+            raise PSNError("PlayStation did not find the trophies of this game.") from None
+        except RateLimitError:
+            self._pacer.back_off()
+            raise
+        # Matched by ID: PSN may leave out of the second answer the trophies added after the account last played.
+        by_id = {t.get("trophyId"): t for t in earned}
+        return [_trophy_to_dict(t, by_id.get(t.get("trophyId"), {})) for t in defined]
 
     @classmethod
     def _link_trophies(
@@ -340,6 +372,22 @@ def _trophy_set_to_dict(trophy_set) -> dict[str, int]:
     return {k: int(getattr(trophy_set, k, 0) or 0) for k in ("bronze", "silver", "gold", "platinum")}
 
 
+def _trophy_to_dict(defined: dict, earned: dict) -> dict:
+    """`defined` describes the trophy; `earned` is the account's situation."""
+    rate = earned.get("trophyEarnedRate")
+    return {
+        "name": defined.get("trophyName") or "",
+        "detail": defined.get("trophyDetail") or "",
+        "type": defined.get("trophyType"),
+        "hidden": bool(defined.get("trophyHidden")),
+        "icon_url": defined.get("trophyIconUrl"),
+        "earned": bool(earned.get("earned")),
+        "earned_at": earned.get("earnedDateTime"),
+        "earned_by_pct": float(rate) if rate is not None else None,
+        "progress_pct": earned.get("progressRate"),
+    }
+
+
 def _convert_trophies(t) -> TrophyEntry:
     platforms = [
         _TROPHY_PLATFORMS.get(_enum_value(p), _enum_value(p))
@@ -354,6 +402,7 @@ def _convert_trophies(t) -> TrophyEntry:
         earned=_trophy_set_to_dict(t.earned_trophies),
         defined=_trophy_set_to_dict(t.defined_trophies),
         icon_url=t.title_icon_url,
+        service_name=t.np_service_name,
     )
 
 
