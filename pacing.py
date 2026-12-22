@@ -52,6 +52,9 @@ class Pacer:
                 if target != ":memory:":
                     Path(target).parent.mkdir(parents=True, exist_ok=True)
                 db = sqlite3.connect(target, check_same_thread=False, isolation_level=None, timeout=5)
+                # Without waiting for the disk at each request, which takes long on Windows.
+                db.execute("PRAGMA journal_mode = WAL")
+                db.execute("PRAGMA synchronous = NORMAL")
                 db.execute("CREATE TABLE IF NOT EXISTS requests (sent REAL NOT NULL)")
                 return db
             except (OSError, sqlite3.Error):

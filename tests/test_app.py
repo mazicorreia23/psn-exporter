@@ -52,7 +52,7 @@ def test_matching_in_parallel_gives_the_same_result(psn, monkeypatch):
     one = export(1, monkeypatch)
     requests_one, psn.matching_requests = psn.matching_requests, 0
     assert psn.most_active == 1
-    psn.delay = 0.01
+    psn.delay = 0.03  # enough for the requests to overlap
     several = export(4, monkeypatch)
     assert several == one
     assert psn.matching_requests == requests_one
@@ -83,7 +83,7 @@ def test_the_token_is_not_kept_anywhere(psn, api, tmp_path, caplog, capfd):
     status = wait(api)
     seen = [json.dumps(status), api.report(), caplog.text, *capfd.readouterr()]
     files = [f.read_bytes() for f in tmp_path.rglob("*") if f.is_file()]
-    assert len(files) == 3
+    assert len(files) >= 3
     assert not any(TOKEN in s for s in seen) and not any(TOKEN.encode() in f for f in files)
     assert TOKEN not in repr(vars(api)) + repr(vars(api._job))
 
