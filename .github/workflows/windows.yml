@@ -1,5 +1,6 @@
-# Tests the program and builds the .exe on Windows. For a tag such as v2.0.0, it
-# also creates a draft release with the ZIP, ready to be reviewed and published.
+# Tests the program and builds the .exe on Windows. When a release with a tag such as
+# v2.0.0 is published, it also adds the ZIP to it. If only the tag is pushed, it
+# creates a draft release with the ZIP, ready to be reviewed and published.
 name: Windows
 
 on:
@@ -55,11 +56,15 @@ jobs:
       actions: read  # to download the ZIP
       contents: write
     steps:
-      - name: Draft release
+      - name: Add the ZIP to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name psn-exporter-windows
-          gh release create "$TAG" psn-exporter-windows.zip --verify-tag --draft --generate-notes --title "psn-exporter $TAG"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" psn-exporter-windows.zip --clobber
+          else
+            gh release create "$TAG" psn-exporter-windows.zip --verify-tag --draft --generate-notes --title "psn-exporter $TAG"
+          fi

@@ -91,7 +91,7 @@ On Linux, the window also needs a browser engine: `python -m pip install "pywebv
 
 To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
 
-GitHub also builds it for every pull request. Pushing a tag such as `v2.0.0` creates a draft release with the ZIP, to be published by hand.
+GitHub also builds it for every pull request. Publishing a release with a tag such as `v2.0.0` adds the ZIP to it a few minutes later.
 
 To run the tests (no PSN account needed): `python -m pip install pytest` and then `python -m pytest`, with the Python in `.venv`.
 
