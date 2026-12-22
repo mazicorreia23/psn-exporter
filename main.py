@@ -1,10 +1,13 @@
-"""psn-exporter — export a PSN account's trophies and play time to JSON.
+"""psn-exporter — export a PSN account's trophies and play time to JSON
+and to an HTML page that shows them in the browser.
 
 Usage:
-    python main.py [online_id] [--output PATH]
+    python main.py                               opens the window
+    python main.py [online_id] [--output PATH]   runs in the terminal
 
-Without online_id, the program asks for the account name. The token is read from
-NPSSO_TOKEN (environment or .env file) or, if that is empty, asked for.
+In the terminal, without online_id, the program asks for the account name. The
+token is read from NPSSO_TOKEN (environment or .env file) or, if that is empty,
+asked for. The .exe always opens the window.
 """
 
 from __future__ import annotations
@@ -16,8 +19,10 @@ import sys
 from pathlib import Path
 
 try:
-    from exporter import build_document, save_json
+    from app import run_window
+    from exporter import build_document, save_json, save_text
     from matcher import match_games
+    from page import build_page
     from psn_client import (
         NPSSO_LENGTH,
         InvalidTokenError,
@@ -44,6 +49,8 @@ MAX_TOKEN_ATTEMPTS = 3
 
 
 def _error(message: str) -> None:
+    if sys.stderr is None:  # the .exe has no terminal
+        return
     print(f"✖ {message}", file=sys.stderr, flush=True)
 
 
@@ -54,17 +61,18 @@ def _plural(n: int, singular: str, plural: str) -> str:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="psn-exporter",
-        description="Export a PSN account's trophies and play time to a JSON file.",
+        description="Export a PSN account's trophies and play time to a JSON file and an HTML page.",
     )
     parser.add_argument(
         "online_id",
         nargs="?",
-        help="Online ID (PSN username) to export; if omitted, you are asked for it",
+        help="Online ID (PSN username) to export; without any argument, the window opens",
     )
     parser.add_argument(
         "-o", "--output",
         metavar="PATH",
-        help="destination file or folder (default: the program's exports folder)",
+        help="destination JSON file or folder (default: the program's exports folder); "
+        "the HTML page is saved next to it",
     )
     return parser.parse_args(argv)
 
@@ -76,6 +84,13 @@ def _output_path(online_id: str, output: str | None) -> Path:
     if path.is_dir() or output.endswith(("/", "\\")):
         return path / f"{online_id}.json"
     return path
+
+
+def _page_path(json_path: Path) -> Path:
+    """The page goes next to the JSON file, with the same name."""
+    if json_path.suffix.lower() in (".html", ".htm"):  # never write over the JSON file
+        return json_path.with_name(json_path.name + ".html")
+    return json_path.with_suffix(".html")
 
 
 def _online_id_error(online_id: str) -> None:
@@ -169,6 +184,13 @@ def _run(argv: list[str] | None) -> int:
         _error(f"Could not save the file '{path}': {e.strerror or type(e).__name__}.")
         return 1
 
+    page_path = _page_path(path)
+    try:
+        save_text(build_page(document), page_path)
+    except OSError as e:
+        _error(f"Could not save the page '{page_path}': {e.strerror or type(e).__name__}.")
+        page_path = None
+
     s = document["summary"]
     print(
         f"✔ {_plural(s['total_games'], 'game', 'games')} · {s['total_hours_played']} h · "
@@ -176,6 +198,9 @@ def _run(argv: list[str] | None) -> int:
         f"{_plural(s['total_platinums'], 'platinum', 'platinums')}"
     )
     print(f"✔ File saved to: {path.resolve()}")
+    if page_path is None:
+        return 1
+    print(f"✔ Page saved to: {page_path.resolve()} (open it in your browser)")
     return 0
 
 
@@ -199,16 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def _wait_before_closing() -> None:
-    """The .exe usually runs in its own window: keep it open so the result can be read."""
-    try:
-        input("\nPress Enter to close...")
-    except (KeyboardInterrupt, EOFError):
-        pass
-
-
 if __name__ == "__main__":
-    code = main()
-    if FROZEN:
-        _wait_before_closing()
-    sys.exit(code)
+    # The .exe has no terminal, so it always opens the window.
+    if FROZEN or len(sys.argv) == 1:
+        sys.exit(run_window(EXPORTS_DIR, _saved_token))
+    sys.exit(main())

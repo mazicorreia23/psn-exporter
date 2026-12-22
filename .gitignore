@@ -11,14 +11,12 @@ __pycache__/
 exports/
 *.json
 *.json.tmp
+*.html
+*.html.tmp
 
 # Never store secrets
 .env
 *.env
-
-# Local tests
-tests/
-pytest.ini
 
 # Build output
 build/

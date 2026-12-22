@@ -1,0 +1,65 @@
+# Tests the program and builds the .exe on Windows. For a tag such as v2.0.0, it
+# also creates a draft release with the ZIP, ready to be reviewed and published.
+name: Windows
+
+on:
+  pull_request:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Tests
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install -q -r requirements.txt pytest
+          if ($LASTEXITCODE) { exit 1 }
+          .venv\Scripts\python.exe -m pytest -q
+      - name: Build
+        run: powershell -ExecutionPolicy Bypass -File build_exe.ps1
+      - name: Open the window
+        run: |
+          Expand-Archive dist\psn-exporter-windows.zip $env:RUNNER_TEMP\app
+          Start-Process $env:RUNNER_TEMP\app\psn-exporter.exe
+          foreach ($i in 1..60) {
+            Start-Sleep 1
+            $window = Get-Process psn-exporter -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq "psn-exporter"
+            $engine = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -match "psn-exporter"
+            if ($window -and $engine) { break }
+          }
+          # The window must still be there a little later, with the page loaded in it.
+          Start-Sleep 5
+          Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+          if (-not ($window -and $engine) -or $window.HasExited) { throw "The window did not open" }
+          Stop-Process -Name psn-exporter -Force
+      - uses: actions/upload-artifact@v7
+        with:
+          name: psn-exporter-windows
+          path: dist/psn-exporter-windows.zip
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read  # to download the ZIP
+      contents: write
+    steps:
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name psn-exporter-windows
+          gh release create "$TAG" psn-exporter-windows.zip --verify-tag --draft --generate-notes --title "psn-exporter $TAG"

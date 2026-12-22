@@ -38,8 +38,19 @@ PLATFORM_SUFFIXES = [
 
 _SYMBOLS = re.compile(r"[™®©℠]")
 _PUNCTUATION = re.compile(r"[^\w\s]|_")
-_SPACES = re.compile(r"\s+")
 _NUMBERS = re.compile(r"\d+")
+
+# Some publishers name the trophy list, not the game: "RustTrophySet", "The trophy set of Citizen Sleeper."
+_LIST = r"trophy[\s_-]*(?:set|list|pack)"
+_LIST_SUFFIX = re.compile(rf"[\s:|_(\[–—-]*{_LIST}[\s.)\]]*$", re.IGNORECASE)
+_LIST_PREFIX = re.compile(rf"^\s*(?:the\s+)?{_LIST}\s+(?:of|for)\s+(.+?)[\s.]*$", re.IGNORECASE)
+
+_ROMAN_NUMERALS = {
+    roman: str(value)
+    for value, roman in enumerate(
+        "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx".split(), start=1
+    )
+}
 
 
 @dataclass
@@ -52,6 +63,8 @@ class TrophyEntry:
     progress: int | None = None
     earned: dict[str, int] = field(default_factory=dict)  # bronze/silver/gold/platinum
     defined: dict[str, int] = field(default_factory=dict)
+    icon_url: str | None = None
+    service_name: str | None = None  # "trophy" or "trophy2"; PSN needs it to list the trophies
 
 
 @dataclass
@@ -61,9 +74,14 @@ class PlaytimeEntry:
     name: str
     platform: str | None  # "PS4", "PS5" or None if unknown
     title_id: str | None = None
+    first_played: datetime | None = None
+    image_url: str | None = None
     duration: timedelta | None = None
     times_played: int | None = None
     last_played: datetime | None = None
+    # Trophy lists that PSN links to `title_id`. None: not known (match by name);
+    # empty: PSN answered that this account has no trophy list for the title.
+    np_communication_ids: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -80,13 +98,18 @@ class Game:
     trophy_progress_pct: int | None
     has_platinum: bool
     trophy_breakdown: dict[str, int] | None
+    first_played: datetime | None = None
+    cover_url: str | None = None
+    np_communication_id: str | None = None
 
 
 def normalize_name(name: str | None) -> str:
     """Return a canonical form of a game name for comparison.
 
     Removes ™/®/©, accents, punctuation, duplicate spaces, case differences
-    and platform suffixes ("PS4", "PS5 Edition"...).
+    and platform suffixes ("PS4", "PS5 Edition"...). Roman numerals become
+    digits ("Diablo III" = "Diablo 3"), except single letters, which may not be
+    numbers ("Mega Man X" is not "Mega Man 10").
     """
     if not name:
         return ""
@@ -96,7 +119,7 @@ def normalize_name(name: str | None) -> str:
     text = "".join(c for c in text if not unicodedata.combining(c))
     text = unicodedata.normalize("NFKC", text).casefold()
     text = _PUNCTUATION.sub(" ", text)
-    text = _SPACES.sub(" ", text).strip()
+    text = " ".join(_ROMAN_NUMERALS.get(w, w) if len(w) > 1 else w for w in text.split())
 
     changed = True
     while changed:
@@ -116,20 +139,43 @@ def duration_to_hours(duration: timedelta | None) -> float | None:
     return round(duration.total_seconds() / 3600, 1)
 
 
+def _numbers(name: str) -> list[str]:
+    """Numbers in a normalised name, counting single-letter Roman numerals too."""
+    return _NUMBERS.findall(" ".join(_ROMAN_NUMERALS.get(w, w) for w in name.split()))
+
+
 def _numbers_compatible(a: str, b: str) -> bool:
-    """Avoid matching sequels: "spider man" ≠ "spider man 2"."""
-    return _NUMBERS.findall(a) == _NUMBERS.findall(b)
+    """Avoid matching sequels: "spider man" ≠ "spider man 2", "final fantasy v" ≠ "final fantasy x"."""
+    return _numbers(a) == _numbers(b)
+
+
+def _linked_trophies(
+    playtime: PlaytimeEntry, playtime_name: str, by_id: dict[str, int], trophy_names: list[str]
+) -> int | None:
+    """Return the index of the trophy list that PSN links to this play time record.
+
+    A collection can have several lists but only one play time. Its hours go to
+    the list with the same name, or to none: they are not those of a single game.
+    """
+    ids = playtime.np_communication_ids or ()
+    linked = [by_id[c] for c in ids if c in by_id]
+    if len(ids) == 1:
+        return linked[0] if linked else None
+    return next((i for i in linked if trophy_names[i] == playtime_name), None)
 
 
 def match_games(trophies: list[TrophyEntry], playtimes: list[PlaytimeEntry]) -> list[Game]:
     """Match trophy lists with play time records.
 
-    1. Exact match by normalised name + platform.
-    2. Only for what is left: approximate match (rapidfuzz), with a high
-       threshold, the same platform and the same numbers in the name.
+    1. The link given by PSN between the title ID and the trophy list. Several
+       titles can share a list (e.g. two editions): their hours are added up.
+    2. For titles without a known list: exact match by normalised name + platform.
+    3. Only for titles PSN gave no answer about: approximate match (rapidfuzz),
+       with a high threshold, the same platform and the same numbers in the name.
 
-    Each trophy list can receive at most one play time record per platform
-    (e.g. a list shared by PS4+PS5 receives both the PS4 and the PS5 version).
+    When matching by name, each trophy list can receive at most one play time
+    record per platform (e.g. a list shared by PS4+PS5 receives both the PS4 and
+    the PS5 version), and none on a platform already filled by step 1.
     Anything without a pair is listed on its own, with missing fields as `null`.
     """
     trophy_names = [normalize_name(t.name) for t in trophies]
@@ -146,8 +192,22 @@ def match_games(trophies: list[TrophyEntry], playtimes: list[PlaytimeEntry]) -> 
     pairs: dict[int, list[int]] = {}  # trophy index -> play time indexes
     unmatched: list[int] = []
 
-    # 1) Exact match
+    # 1) Link given by PSN
+    by_id = {t.np_communication_id: i for i, t in enumerate(trophies) if t.np_communication_id}
+    by_name: list[int] = []
     for j, s in enumerate(playtimes):
+        i = _linked_trophies(s, playtime_names[j], by_id, trophy_names)
+        if i is not None:
+            pairs.setdefault(i, []).append(j)
+            taken.update((i, p) for p in ([s.platform] if s.platform else PLAYTIME_PLATFORMS))
+        elif s.np_communication_ids:
+            unmatched.append(j)  # it belongs to another list, so its name must not be used
+        else:
+            by_name.append(j)
+
+    # 2) Exact match
+    for j in by_name:
+        s = playtimes[j]
         platforms = [s.platform] if s.platform else list(PLAYTIME_PLATFORMS)
         chosen = None
         for p in platforms:
@@ -163,11 +223,11 @@ def match_games(trophies: list[TrophyEntry], playtimes: list[PlaytimeEntry]) -> 
         else:
             unmatched.append(j)
 
-    # 2) Approximate match (only when the platform is known)
+    # 3) Approximate match (only when the platform is known)
     candidates: list[tuple[float, int, int, str]] = []
     for j in unmatched:
         p = playtimes[j].platform
-        if not p or not playtime_names[j]:
+        if not p or not playtime_names[j] or playtimes[j].np_communication_ids is not None:
             continue
         for i, t in enumerate(trophies):
             if p not in t.platforms or (i, p) in taken or not trophy_names[i]:
@@ -198,6 +258,26 @@ def _sort_platforms(platforms: set[str]) -> list[str]:
     return sorted(platforms, key=lambda p: (PLATFORM_ORDER.index(p) if p in PLATFORM_ORDER else 99, p))
 
 
+def _without_list_words(name: str) -> str:
+    """Remove "Trophy Set" and the like, unless nothing else would be left."""
+    return _LIST_SUFFIX.sub("", _LIST_PREFIX.sub(r"\1", name)).strip() or name
+
+
+def _game_name(trophy: TrophyEntry, playtimes: list[PlaytimeEntry]) -> str:
+    """The name to show; it plays no part in the matching.
+
+    It is the name of the trophy list, which is the same for every edition. If that
+    is not the game's name, the play time records have it: the shortest one is the
+    least likely to be a special edition.
+    """
+    name = trophy.name or ""
+    cleaned = _without_list_words(name)
+    if cleaned == name and not _LIST_SUFFIX.search(name):
+        return name
+    names = [_without_list_words(s.name.strip()) for s in playtimes if s.name and s.name.strip()]
+    return min(names, key=len) if names else cleaned
+
+
 def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> Game:
     platforms = set(trophy.platforms) if trophy else set()
     platforms.update(s.platform for s in playtimes if s.platform)
@@ -205,13 +285,19 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
     durations = [s.duration for s in playtimes if s.duration is not None]
     counts = [s.times_played for s in playtimes if s.times_played is not None]
     dates = [s.last_played for s in playtimes if s.last_played is not None]
+    first_dates = [s.first_played for s in playtimes if s.first_played is not None]
+
+    # The game's own cover (the PS5 one first); the trophy list icon only if there is none.
+    covers = [s.image_url for s in sorted(playtimes, key=lambda s: s.platform != "PS5") if s.image_url]
+    if trophy is not None and trophy.icon_url:
+        covers.append(trophy.icon_url)
 
     if trophy is not None:
         breakdown = {k: trophy.earned.get(k, 0) for k in ("bronze", "silver", "gold", "platinum")}
         earned = sum(breakdown.values())
         total = sum(trophy.defined.get(k, 0) for k in ("bronze", "silver", "gold", "platinum"))
         progress = trophy.progress
-        name = trophy.name
+        name = _game_name(trophy, playtimes)
     else:
         breakdown = earned = total = progress = None
         name = playtimes[0].name if playtimes else ""
@@ -227,4 +313,7 @@ def _build_game(trophy: TrophyEntry | None, playtimes: list[PlaytimeEntry]) -> G
         trophy_progress_pct=progress,
         has_platinum=bool(breakdown and breakdown["platinum"] > 0),
         trophy_breakdown=breakdown,
+        first_played=min(first_dates) if first_dates else None,
+        cover_url=covers[0] if covers else None,
+        np_communication_id=trophy.np_communication_id if trophy else None,
     )
