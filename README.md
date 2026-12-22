@@ -5,7 +5,8 @@
 See the trophies and play time of a PlayStation Network account in one window, and export them to an HTML report and a clean JSON file. All you need is its Online ID.
 
 - 🏆 **Trophies and hours together:** matches each game's trophies with its play time
-- 🖼️ **Your collection in the browser:** a page with covers, search, filters and sorting
+- 🖼️ **Your collection in a report:** covers, search, filters and sorting
+- ✅ **What is missing:** open a game to see which trophies you have and which you do not
 - 🔎 **Any visible account:** yours, or anyone whose privacy settings allow it
 - 🔑 **Token check:** confirms that PlayStation accepts your token before starting
 - 🪟 **A single window:** enter the data, follow the progress, see the report and export it
@@ -61,7 +62,7 @@ python3 -m venv .venv
 
 1. Sign in at <https://www.playstation.com> with your PSN account.
 2. In the same browser, open <https://ca.account.sony.com/api/v1/ssocookie>.
-3. You will see something like `{"npsso":"abc123..."}`. Copy only the value (64 characters, without quotes).
+3. You will see something like `{"npsso":"abc123..."}`. In the window, you can paste all of it. In the terminal, paste only the value (64 characters, without quotes).
 
 The token is only used to sign in. The account that gets exported is the one whose Online ID you enter.
 
@@ -89,6 +90,8 @@ Files are saved as `exports/<online_id>.json` and `exports/<online_id>.html` by 
 On Linux, the window also needs a browser engine: `python -m pip install "pywebview[qt]"`.
 
 To build the `.exe` and the ZIP yourself (Windows): `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
+
+GitHub also builds it for every pull request. Pushing a tag such as `v2.0.0` creates a draft release with the ZIP, to be published by hand.
 
 To run the tests (no PSN account needed): `python -m pip install pytest` and then `python -m pytest`, with the Python in `.venv`.
 
@@ -149,12 +152,12 @@ To run the tests (no PSN account needed): `python -m pip install pytest` and the
 
 </details>
 
-## 🖼️ The page
+## 🖼️ The report
 
-Open the `.html` file in any recent browser. It lists the games with their covers, hours and trophies, and lets you search, filter by platform or trophies, and sort. Click a game to see all its details. In the program's window, that also loads its trophies and shows which ones are missing and which ones were earned; it takes 2 requests, so it is done one game at a time. A saved or exported report only has the trophies of the games you opened before. The text is in Portuguese if your browser is, and in English otherwise.
+It opens in the program's window, and the saved `.html` file opens in any recent browser. It lists the games with their covers, hours and trophies, and lets you search, filter by platform or trophies, and sort. Click a game to see all its details. In the program's window, that also loads its trophies and shows which ones are missing and which ones were earned; it takes 2 requests, so it is done one game at a time. A saved or exported report only has the trophies of the games you opened before. The text is in Portuguese if your browser is, and in English otherwise.
 
 The data is inside the file. Only the covers are loaded from PlayStation's servers, so without Internet access a drawing appears in their place.
 
 ## 🙏 Credits
 
-Built with [PSNAWP](https://github.com/isFakeAccount/psnawp) and [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz). This is an unofficial project, not affiliated with Sony Interactive Entertainment.
+Built with [PSNAWP](https://github.com/isFakeAccount/psnawp), [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) and [pywebview](https://github.com/r0x0r/pywebview). This is an unofficial project, not affiliated with Sony Interactive Entertainment.
